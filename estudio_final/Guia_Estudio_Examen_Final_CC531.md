@@ -4,6 +4,8 @@
 **Documento base:** `Finalcc531_262.pdf`  
 **Objetivo:** entender desde cero lo necesario para la Parte 1 (teoría, 6 pts) y la Parte 2 (clúster + ELT + ML, 14 pts).
 
+**PDF para tablet (con figuras y zonas de notas):** `Guia_Estudio_Examen_Final_CC531_TABLET.pdf`
+
 Esta guía está anclada en fuentes oficiales y papers clásicos (al final hay bibliografía). No sustituye los manuales de la semana 15 del aula virtual: esos son la referencia operativa de versiones y comandos de clase.
 
 ---
