@@ -1,0 +1,10 @@
+{
+  "modelo": "RandomForestRegressor (Spark MLlib, ejecucion real en el cluster YARN)",
+  "script": "ml/ML_Regresion_Continua_Estancia.scala",
+  "n_test": 4083,
+  "rmse": 12.926,
+  "mse": 167.0819,
+  "mae": 7.4699,
+  "r2": 0.1503,
+  "nota": "Reemplaza el calculo offline (Python/sklearn) de una pasada anterior, hecho cuando el cluster estaba apagado. Mismos filtros/features/hiperparametros que las consultas 3.1-3.4."
+}

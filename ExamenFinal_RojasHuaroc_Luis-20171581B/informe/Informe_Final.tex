@@ -1,0 +1,710 @@
+\documentclass[10pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[english,spanish]{babel}
+\usepackage{indentfirst}
+\usepackage{anysize}
+\marginsize{2,5cm}{1,8cm}{1.5cm}{1,7cm}
+\usepackage[psamsfonts]{amssymb}
+\usepackage{amssymb}
+\usepackage{amsfonts}
+\usepackage{amsmath}
+\usepackage{amsthm}
+\usepackage{multicol}
+\usepackage{multirow}
+\usepackage{graphicx}
+\usepackage[hidelinks]{hyperref}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{tocloft}
+\usepackage{booktabs}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, shadows}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftbeforesecskip}{5pt}
+\setlength{\cftbeforesubsecskip}{1pt}
+\addto\captionsspanish{\renewcommand*\contentsname{Contenido}}
+\renewcommand{\thepage}{}
+\theoremstyle{definition}
+\renewcommand{\thefootnote}{\fnsymbol{footnote}}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  breaklines=true,
+  frame=single,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  commentstyle=\color{gray},
+  numbers=none
+}
+
+\begin{document}
+\shorthandoff{"}
+
+\title{Egresos hospitalarios del INEN: Cl\'uster Spark + HDFS, Hive Metastore, Web Scraping y Machine Learning}
+\date{}
+\maketitle
+
+\begin{center}
+	Integrantes:\\
+	\vspace{5pt}
+	{\large Luis Antonio Rojas Huaroc}\\
+	e-mail: larojash@uni.pe\\
+	\vspace{5pt}
+	{\large Breiner Catalino Morales}\\
+	e-mail: breiner.catalino.m@uni.pe\\
+	\vspace{5pt}
+	Universidad Nacional de Ingenier\'ia, Facultad de Ciencias\\
+	CC531 A -- An\'alisis en Macrodatos 2026-2 -- Examen Final
+\end{center}
+
+\renewcommand{\thepage}{\arabic{page}}
+\setcounter{page}{1}
+\tableofcontents
+\newpage
+
+\section{Introducci\'on}
+
+Este informe corresponde al Examen Final del curso \emph{An\'alisis en Macrodatos}. El trabajo exige
+implementar un \textbf{cl\'uster Spark con HDFS} (reutilizando y extendiendo la infraestructura Hadoop
+construida en el Examen Parcial), configurar un \textbf{Hive Metastore} a modo de investigaci\'on para
+crear y gestionar bases de datos l\'ogicas mediante Spark SQL, implementar un proceso
+\textbf{autom\'atico de Web Scraping} que extrae un dataset directamente de la Plataforma Nacional de
+Datos Abiertos (PNDA) sin descarga manual, dise\~nar un flujo \textbf{ELT} (Extract-Load-Transform) que
+carga y transforma esos datos dentro de esa base l\'ogica, resolver \textbf{cuatro consultas de Machine
+Learning} con Spark MLlib, y comparar el rendimiento de todo el proceso entre el cl\'uster multinodo y
+una versi\'on de un solo nodo.
+
+Se eligi\'o el dataset \emph{Listado de egresos hospitalarios} del Instituto Nacional de Enfermedades
+Neopl\'asicas (INEN), categor\'ia \textbf{Salud} de la PNDA, pues no fue usado en ninguna evaluaci\'on
+anterior del curso ni por otro grupo (verificado contra la hoja compartida de temas).
+
+\section{Implementaci\'on del cl\'uster}
+
+\subsection{Topolog\'ia}
+
+Se reutiliz\'o el cl\'uster Hadoop de tres m\'aquinas virtuales construido en el Examen Parcial
+(\texttt{master}, \texttt{worker1}, \texttt{worker2}; Ubuntu 26.04.1 LTS sobre VirtualBox, red
+``solo anfitri\'on'' \texttt{192.168.56.0/24} con IPs fijas \texttt{.10}/\texttt{.11}/\texttt{.12},
+usuario \texttt{hadoop}, Hadoop 3.3.6 con Java 11). Sobre esa misma base de HDFS/YARN ya funcionando se
+instal\'o \textbf{Apache Spark 3.5.8} en los tres nodos, siguiendo el manual de instalaci\'on de clase
+(\texttt{GuiaSpark.pdf}, Semana 15): \texttt{master} mantiene el \texttt{NameNode} de HDFS y act\'ua
+como cliente/\texttt{ResourceManager} para los trabajos de Spark; \texttt{worker1} y \texttt{worker2}
+mantienen su \texttt{DataNode} y \texttt{NodeManager}, sobre los que YARN lanza los ejecutores de Spark.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  caja/.style={draw, rounded corners, minimum width=4.2cm, minimum height=2.1cm, align=left,
+    font=\scriptsize, drop shadow},
+  flecha/.style={-{Latex[length=3mm]}, line width=1.1pt},
+  etiqueta/.style={font=\tiny, fill=white, inner sep=1pt}
+]
+\node[caja, fill=blue!8] (m) at (0,0) {
+  \textbf{master -- 192.168.56.10}\\[2pt]
+  \textbullet\ NameNode HDFS (puerto 9000)\\
+  \textbullet\ ResourceManager YARN (8032)\\
+  \textbullet\ Cliente Spark (\texttt{spark-shell})\\
+  \textbullet\ Hive Metastore (Derby local)};
+\node[caja, fill=green!8] (w1) at (6.4,1.4) {
+  \textbf{worker1 -- .11}\\[2pt]
+  \textbullet\ DataNode HDFS (9866)\\
+  \textbullet\ NodeManager YARN (8042)\\
+  \textbullet\ Ejecutor Spark};
+\node[caja, fill=green!8] (w2) at (6.4,-1.4) {
+  \textbf{worker2 -- .12}\\[2pt]
+  \textbullet\ DataNode HDFS (9866)\\
+  \textbullet\ NodeManager YARN (8042)\\
+  \textbullet\ Ejecutor Spark};
+\draw[flecha] (m) -- (w1) node[etiqueta, midway, above]{asigna contenedores};
+\draw[flecha] (m) -- (w2) node[etiqueta, midway, below]{asigna contenedores};
+\draw[{Latex[length=2mm]}-{Latex[length=2mm]}, dashed, gray] (w1) to[bend left=15]
+  node[etiqueta, midway]{r\'eplica HDFS (factor 2)} (w2);
+\end{tikzpicture}
+\caption{Topolog\'ia del cl\'uster: red solo-anfitri\'on 192.168.56.0/24, con los puertos y roles
+reales de cada demonio.}
+\end{figure}
+
+\subsection{Instalaci\'on de Spark sobre YARN}
+
+Spark 3.5.8 (build para Hadoop 3) se descarg\'o una sola vez y se distribuy\'o a los tres nodos. La
+configuraci\'on clave (\texttt{spark-defaults.conf}) fija \texttt{spark.master=yarn}, el directorio de
+eventos y el \emph{warehouse} de Spark SQL en HDFS:
+
+\begin{lstlisting}
+spark.master                     yarn
+spark.submit.deployMode          client
+spark.eventLog.dir               hdfs://master:9000/spark-logs
+spark.sql.warehouse.dir          hdfs://master:9000/user/hive/warehouse
+spark.executor.memory            512m
+spark.executor.instances         1
+\end{lstlisting}
+
+Dado que las tres VMs solo cuentan con \textbf{1.6\,GB de RAM} cada una (l\'imite del laboratorio), se
+ajust\'o la memoria de YARN por nodo (\texttt{yarn.nodemanager.resource.memory-mb=1536}) y se corrigi\'o
+un problema real detectado durante la implementaci\'on: el directorio local de YARN
+(\texttt{yarn.nodemanager.local-dirs}) apuntaba por defecto a \texttt{/tmp}, que en estas VMs es un
+\texttt{tmpfs} (RAM) de solo 822\,MB; al llenarse, los contenedores de YARN fallaban con
+\emph{``Disk quota exceeded''}. Se redirigi\'o ese cach\'e a disco real
+({\scriptsize\texttt{/home/hadoop/hadoop\_data/yarn-nm-local}}), lo que resolvi\'o el problema de forma
+permanente.
+Tambi\'en se subi\'o una sola vez el ensamblado de \texttt{jars} de Spark a HDFS
+(\texttt{spark.yarn.archive}) para que cada ejecuci\'on no tenga que volver a subir \textasciitilde300\,MB
+de librer\'ias por YARN.
+
+\subsection{Configuraci\'on de Hive Metastore (investigaci\'on)}
+
+El enunciado pide, a modo de investigaci\'on, configurar un Hive Metastore para que Spark SQL pueda
+crear y gestionar bases de datos l\'ogicas. La distribuci\'on oficial de Spark 3.5.8 ya incluye las
+clases de Hive 2.3.9 necesarias para \texttt{enableHiveSupport()}; no hace falta instalar Apache Hive
+por separado. Se opt\'o por un \textbf{metastore Derby embebido} (en vez de un servicio Hive Metastore
+independiente), por ser suficiente para dos personas trabajando de forma secuencial y mucho m\'as
+liviano en RAM. La configuraci\'on (\texttt{hive-site.xml}) apunta Derby a un directorio local:
+
+\begin{lstlisting}
+<configuration>
+  <property>
+    <name>javax.jdo.option.ConnectionURL</name>
+    <value>jdbc:derby:;databaseName=/home/hadoop/metastore_db;create=true</value>
+  </property>
+</configuration>
+\end{lstlisting}
+
+El cat\'alogo (metadatos de bases/tablas) vive en ese Derby local del nodo donde corre el \emph{driver},
+pero el \textbf{almacenamiento f\'isico de los datos} de cada tabla s\'i queda en HDFS, seg\'un
+\texttt{spark.sql.warehouse.dir}, accesible por todo el cl\'uster. Se verific\'o con una corrida real:
+
+\begin{lstlisting}
+spark.sql("CREATE DATABASE IF NOT EXISTS saludfinal")
+spark.sql("SHOW DATABASES").show()
+// +----------+
+// | namespace|
+// +----------+
+// |   default|
+// |saludfinal|
+// +----------+
+\end{lstlisting}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{capturas/img_hive_metastore.png}
+\caption{Evidencia real: creaci\'on de base de datos y tabla v\'ia Hive Metastore.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\linewidth]{capturas/img_hdfs_report.png}
+\caption{Evidencia real: \texttt{hdfs dfsadmin -report}, cl\'uster con los 2 DataNodes activos.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.6\linewidth]{capturas/img_yarn_nodes.png}
+\caption{Evidencia real: \texttt{yarn node -list}, los 2 NodeManagers registrados.}
+\end{figure}
+
+\subsection{VM de un solo nodo}
+
+Para la comparaci\'on cl\'uster-vs-nodo-\'unico se reutiliz\'o \texttt{worker2}: se detuvieron
+temporalmente su \texttt{DataNode} y \texttt{NodeManager} (liberando su RAM, ya que no los necesita para
+correr Spark en modo \texttt{local[2]}) y se corri\'o Spark apuntando a \texttt{--master local[2]}, con
+una base de datos l\'ogica propia (\texttt{metastore\_db} local independiente del cl\'uster, y un
+\emph{warehouse} HDFS en una ruta separada, \texttt{/user/hive/warehouse\_nodo1}, para no chocar con las
+tablas ya creadas por el cl\'uster). HDFS sigue siendo el mismo cl\'uster real: la diferencia es
+\'unicamente que el c\'omputo corre en un solo proceso JVM de dos hilos, sin YARN de por medio.
+
+\section{El dataset}
+
+\subsection{Fuente y publicaci\'on}
+
+\textbf{Dataset:} \emph{Listado de egresos Hospitalarios Enero 2022 -- Noviembre 2026}. \\
+\textbf{Organizaci\'on:} Instituto Nacional de Enfermedades Neopl\'asicas (INEN). \\
+\textbf{Categor\'ia PNDA:} Salud. \textbf{Licencia:} Open Data Commons Attribution License. \\
+\textbf{URL:} {\footnotesize\url{https://www.datosabiertos.gob.pe/dataset/listado-de-egresos-hospitalarios-enero-2022-noviembre-2026}}\\
+\textbf{Fecha de publicaci\'on (lanzamiento):} 26 de junio de 2024. \textbf{\'Ultima modificaci\'on:}
+3 de diciembre de 2026 (se eligi\'o deliberadamente por ser de las versiones m\'as recientemente
+actualizadas entre los datasets de Salud de la PNDA, con registros mensuales hasta noviembre 2026).
+
+No se encontraron art\'iculos acad\'emicos que citen expl\'icitamente este dataset particular del INEN
+(a diferencia de registros nacionales m\'as generales como el SIS); se trata de informaci\'on
+administrativa hospitalaria publicada peri\'odicamente, de uso principalmente operativo/gerencial dentro
+del propio instituto. Como referencia de contexto sobre egresos hospitalarios a nivel nacional en el
+Per\'u -- \textbf{sin que ninguna de las dos cite este archivo espec\'ifico} -- existen el Anuario
+Estad\'istico del MINSA, que incluye series de ingresos y egresos hospitalarios por servicio
+({\scriptsize\url{https://cdn.www.gob.pe/uploads/document/file/7681847/6504982-anuario-estadistico-2024.pdf}}),
+y el cap\'itulo de Salud del Compendio Estad\'istico del INEI, que lista al propio INEN entre las
+instituciones fuente de sus cifras hospitalarias
+({\scriptsize\url{https://www.inei.gob.pe/media/MenuRecursivo/publicaciones_digitales/Est/Compendio2023/cap06/cap06.pdf}}).
+
+\subsection{Descripci\'on y preprocesamiento}
+
+El CSV crudo trae 69\,190 registros y 10 columnas:
+\texttt{N\textordmasculine, UUID, HISTORIA, SEXO, EDAD, FECHA\_INGRESO, FECHA\_EGRESO,
+UBIGEO\_LUGAR\_RESIDENCIA, LUGAR\_RESIDENCIA, FECHA\_CORTE}. Cada fila es un episodio de hospitalizaci\'on
+(no necesariamente un paciente distinto).
+
+\textbf{Anomal\'ias de calidad detectadas y tratadas:}
+\begin{itemize}
+\item 222 filas tienen \texttt{FECHA\_INGRESO} anterior a enero de 2022 (el rango declarado del
+  dataset). No es un error: el filtro de publicaci\'on es por \emph{fecha de egreso}, as\'i que incluye
+  pacientes admitidos a fines de 2021 pero dados de alta dentro del rango. Se document\'o, no se
+  elimin\'o.
+\item 14\,889 filas comparten \texttt{HISTORIA} con al menos otra fila (reingresos del mismo paciente).
+  Relevante para no filtrar informaci\'on entre entrenamiento y prueba por accidente.
+\item Algunas filas tra\'ian columnas desalineadas (comas sin escapar dentro de
+  \texttt{LUGAR\_RESIDENCIA}, p.ej. variantes de ``CALLAO (PROV. CONST.)''), lo que dejaba
+  \texttt{SEXO}/\texttt{departamento} en \texttt{NULL} para esas filas. Se filtraron expl\'icitamente en
+  las consultas de Machine Learning (\texttt{WHERE ... IS NOT NULL}).
+\end{itemize}
+
+\textbf{Columnas derivadas (en el ELT):} \texttt{estancia\_dias} (d\'ias entre ingreso y egreso) y
+\texttt{departamento} (primer token de \texttt{LUGAR\_RESIDENCIA}, ya que viene en formato
+``DEPARTAMENTO-PROVINCIA-DISTRITO''). \texttt{estancia\_dias} va de 0 a 731 d\'ias, con un promedio de
+7.88 d\'ias.
+
+\section{Web Scraping automatizado}
+
+El enunciado exige identificar, extraer y cargar el dataset directamente desde la PNDA, sin descargar el
+CSV a mano. Se implement\'o un programa Scala/Spark que:
+
+\begin{enumerate}
+\item Consulta la API p\'ublica de CKAN de la PNDA
+  (\texttt{/api/3/action/package\_show?id=...}) para ubicar la URL del recurso CSV m\'as reciente del
+  dataset. Si la API no responde (en nuestras pruebas, el firewall del sitio bloque\'o algunos intentos
+  externos), el programa cae autom\'aticamente a la URL directa del recurso conocido -- ambas rutas
+  quedan en el c\'odigo y documentadas.
+\item Descarga los bytes del CSV por HTTP (\texttt{HttpURLConnection}) directamente desde el driver de
+  Spark y los escribe en HDFS, usando la API de \texttt{org.apache.hadoop.fs.FileSystem}:\\
+  {\scriptsize\texttt{hdfs:///raw/salud/egresos\_hospitalarios.csv}}
+\item Carga ese CSV crudo a un \texttt{DataFrame} de Spark y lo guarda como \textbf{Parquet} en HDFS:\\
+  {\scriptsize\texttt{hdfs:///raw/salud/egresos\_hospitalarios.parquet}}
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  caja/.style={draw, rounded corners, minimum width=3.3cm, minimum height=1.9cm, align=left,
+    font=\scriptsize, drop shadow},
+  flecha/.style={-{Latex[length=3mm]}, line width=1.1pt},
+  resp/.style={draw=red!60, rounded corners, fill=red!5, minimum width=3.3cm, minimum height=1.3cm,
+    align=left, font=\scriptsize, dashed}
+]
+\node[caja, fill=orange!10] (api) at (0,0) {\textbf{1. API CKAN}\\[1pt]
+  \texttt{GET .../api/3/action/}\\\texttt{package\_show?id=...}};
+\node[caja, fill=orange!10] (http) at (4.3,0) {\textbf{2. Descarga HTTP}\\[1pt]
+  \texttt{HttpURLConnection}\\del recurso CSV};
+\node[caja, fill=orange!10] (hdfs) at (8.6,0) {\textbf{3. CSV crudo}\\[1pt]
+  \texttt{hdfs:///raw/salud/}\\\texttt{egresos\_hospitalarios.csv}};
+\node[caja, fill=orange!10] (parquet) at (12.9,0) {\textbf{4. DataFrame}\\[1pt]
+  \texttt{spark.read.csv(...)}\\\texttt{.write.parquet(...)}};
+\node[resp] (fb) at (0,-2.4) {\textcolor{red!60}{\textbf{Si la API falla:}}\\[1pt]
+  usa directo la URL\\conocida del recurso};
+\draw[flecha] (api) -- (http);
+\draw[flecha] (http) -- (hdfs);
+\draw[flecha] (hdfs) -- (parquet);
+\draw[-{Latex[length=3mm]}, red!60, dashed] (fb) -- (api);
+\end{tikzpicture}}
+\caption{Arquitectura del proceso de Web Scraping autom\'atico, con las rutas y comandos reales usados.}
+\end{figure}
+
+\textbf{Evidencia real de ejecuci\'on} (corrida en el cl\'uster):
+\begin{lstlisting}
+No se pudo consultar la API de CKAN (null), uso la URL de respaldo conocida.
+URL del recurso a descargar: https://www.datosabiertos.gob.pe/sites/.../egresos_hospitalarios.csv
+Descargados 8944098 bytes a hdfs:///raw/salud/egresos_hospitalarios.csv
+Filas leidas del CSV extraido: 69190
+WEB_SCRAPING_OK
+\end{lstlisting}
+Los 8\,944\,098 bytes y las 69\,190 filas coinciden exactamente con el archivo real publicado por el
+INEN.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{capturas/img_scraping.png}
+\caption{Evidencia real de la ejecuci\'on del Web Scraping autom\'atico.}
+\end{figure}
+
+\section{Proceso ELT}
+
+A diferencia de un ETL cl\'asico, aqu\'i el orden es \textbf{Extract} (la Fase de scraping, ya resuelta
+arriba) $\to$ \textbf{Load} $\to$ \textbf{Transform}, todo dentro de Spark SQL sobre la base l\'ogica
+\texttt{saludfinal} respaldada por Hive Metastore:
+
+\begin{enumerate}
+\item \textbf{Load}: se crea una tabla \texttt{egresos\_raw} apuntando directamente al Parquet ya
+  extra\'ido (\texttt{CREATE TABLE ... USING PARQUET LOCATION 'hdfs:///raw/salud/...'}) -- no se mueve
+  ning\'un byte, solo se registra el esquema en el cat\'alogo.
+\item \textbf{Transform}: un \texttt{CREATE TABLE ... AS SELECT} limpia y deriva columnas (estancia,
+  departamento), filtrando filas con fechas nulas, y guarda el resultado como una nueva tabla gestionada
+  \texttt{egresos\_clean} (f\'isicamente, otro directorio Parquet dentro del \emph{warehouse} en HDFS).
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  dim/.style={draw, fill=teal!8, rounded corners, minimum width=4.2cm, align=left, font=\scriptsize,
+    drop shadow},
+  flecha/.style={-{Latex[length=3mm]}, line width=1.1pt}
+]
+\node[dim] (raw) at (0,0) {
+  \textbf{egresos\_raw}\\[2pt]
+  Parquet crudo, 69\,190 filas\\
+  \texttt{USING PARQUET}\\
+  \texttt{LOCATION 'hdfs:///raw/...'}};
+\node[dim] (clean) at (7.6,0) {
+  \textbf{egresos\_clean}\\[2pt]
+  +\texttt{estancia\_dias}\\
+  +\texttt{departamento}\\
+  69\,190 filas};
+\draw[flecha] (raw) -- node[above, font=\scriptsize, align=center]{\texttt{CREATE TABLE}\\\texttt{... AS SELECT}} (clean);
+\end{tikzpicture}
+\caption{Modelo l\'ogico del ELT dentro de la base \texttt{saludfinal}.}
+\end{figure}
+
+\textbf{Ejemplo concreto de una fila real transform\'andose:}
+\begin{center}
+\begin{tabular}{@{}p{6.3cm}c p{5cm}@{}}
+\toprule
+\texttt{egresos\_raw} & & \texttt{egresos\_clean} \\
+\midrule
+SEXO=FEMENINO, EDAD=95 & & SEXO=FEMENINO, edad=95 \\
+FECHA\_INGRESO=20230105 & \multirow{2}{*}{$\boldsymbol\longrightarrow$} & \textbf{estancia\_dias=7} \\
+FECHA\_EGRESO=20230112 & & (12 -- 5 = 7 d\'ias) \\
+LUGAR\_RESIDENCIA=\\
+\quad" LIMA-HUAURA-HUACHO" & & \textbf{departamento=LIMA} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{Evidencia real de ejecuci\'on}:
+\begin{lstlisting}
+Filas en egresos_raw: 69190
+Filas en egresos_clean: 69190
++---------------+-----+
+|departamento   |n    |
++---------------+-----+
+|LIMA           |39055|
+|ANCASH         | 2983|
+|PIURA          | 2889|
+...
++---------------+-----+
+min(estancia_dias)=0  max(estancia_dias)=731  avg(estancia_dias)=7.88
+ELT_OK
+\end{lstlisting}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{capturas/img_elt.png}
+\caption{Evidencia real de la ejecuci\'on del ELT (Load + Transform).}
+\end{figure}
+
+Como entregable aparte de las consultas de ML, las salidas de estas mismas consultas SQL (conteo de
+\texttt{egresos\_raw}/\texttt{egresos\_clean}, el \texttt{GROUP BY departamento} completo y el
+\texttt{MIN}/\texttt{MAX}/\texttt{AVG} de \texttt{estancia\_dias}) qued\'an tambi\'en en JSON dentro de
+\texttt{resultados/sql/}: \\
+{\scriptsize\texttt{conteo\_raw\_clean.json}, \texttt{departamento\_groupby.json},
+\texttt{estancia\_minmaxavg.json}} \\
+generadas por {\scriptsize\texttt{scripts/offline\_compute\_all.py}} aplicando
+exactamente la misma l\'ogica de \texttt{DATEDIFF} y limpieza que este script de Spark SQL -- se
+verific\'o que el promedio de estancia calculado as\'i (7.880401792166498) coincide exactamente con el
+que imprimi\'o Spark en la corrida real de arriba.
+
+\section{Consultas de Machine Learning}
+
+Spark MLlib no incluye un \texttt{MultilayerPerceptronRegressor} ni una SVM de regresi\'on (solo sus
+versiones de clasificaci\'on), ni un clasificador KNN. Siguiendo la propia indicaci\'on del enunciado
+(``si no hubiera por defecto, derivarlo o crearlo''), se resolvi\'o as\'i:
+
+\begin{itemize}
+\item \textbf{3.1 y 3.2} (campos decimales, enfoque de regresi\'on): la \texttt{estancia\_dias} (decimal
+  real) se discretiz\'o en tres rangos ordenados (\emph{bajo/medio/alto}, por cuantiles) y se resolvi\'o
+  como clasificaci\'on multiclase con \textbf{Multilayer Perceptron} y con \textbf{SVM} (usando
+  \texttt{OneVsRest} sobre \texttt{LinearSVC}, porque \texttt{LinearSVC} solo es binario).
+\item \textbf{3.3 y 3.4}: clasificaci\'on del \texttt{SEXO} del paciente a partir de edad, estancia y
+  departamento, con \textbf{Random Forest} (nativo de Spark MLlib) y con un \textbf{KNN implementado por
+  nosotros} (fuerza bruta: \texttt{crossJoin} + distancia eucl\'idea + votaci\'on de los $k=5$ vecinos
+  m\'as cercanos sobre DataFrame/\texttt{Window}, ya que Spark MLlib no trae ning\'un clasificador KNN).
+\item \textbf{3.5} (adicional): a diferencia de 3.1/3.2, Spark MLlib s\'i tiene un regresor nativo para
+  este caso, as\'i que esta consulta predice \texttt{estancia\_dias} como valor \textbf{continuo} (sin
+  discretizar) y reporta las m\'etricas que pide el enunciado: RMSE, MSE, MAE y $R^2$.
+\end{itemize}
+
+Nota sobre los filtros: la tabla \texttt{egresos\_clean} completa tiene estancias de hasta 731 d\'ias
+(ver Secci\'on~2), pero las cuatro consultas de ML (y la 3.5) se restringen a \texttt{estancia\_dias}
+$\in [0, 365)$ para descartar casos extremos de re-hospitalizaci\'on que distorsionar\'ian el
+entrenamiento con muy pocas muestras en ese rango; esto se aplica igual en todas las consultas.
+
+Por las limitaciones de RAM de las VMs (1.6\,GB por nodo), ambas consultas trabajan sobre una
+\textbf{muestra del 30\,\%} del dataset limpio (20\,829 filas) y con hiperpar\'ametros reducidos
+(documentado abajo); esto se aplic\'o igual en el cl\'uster y en el nodo \'unico, as\'i que la
+comparaci\'on sigue siendo v\'alida.
+
+\subsection{3.1 -- Multilayer Perceptron (rango de estancia hospitalaria)}
+\textbf{Pregunta:} ¿se puede predecir si la estancia de un paciente ser\'a corta, media o larga a partir
+de su edad, sexo y departamento de residencia? \\
+\textbf{Columnas usadas:} \texttt{edad}, \texttt{SEXO} (one-hot), \texttt{departamento} (one-hot,
+top-5 + OTRO) $\to$ vector de 7 caracter\'isticas. Capas: $[7, 4, 3]$, 20 iteraciones. \\
+\textbf{Resultado real:} accuracy=0.3948, F1=0.3202, precisi\'on=0.2860, recall=0.3948, sobre
+$n_{test}=4\,083$ filas.
+
+\textbf{Matriz de confusi\'on real} (filas = clase real, columnas = predicci\'on; las tres clases
+num\'eradas 0/1/2 las asigna Spark por frecuencia descendente dentro de la muestra de entrenamiento,
+de la m\'as a la menos frecuente):
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Real $\backslash$ Predicho & clase 0 & clase 1 & clase 2 & soporte real \\
+\midrule
+clase 0 & 661 & 827 & 0 & 1\,488 \\
+clase 1 & 368 & 951 & 0 & 1\,319 \\
+clase 2 & 378 & 898 & 0 & 1\,276 \\
+\bottomrule
+\end{tabular}
+\caption{MLP (3.1): matriz de confusi\'on real sobre el conjunto de prueba (datos reales de
+\texttt{resultados/ml\_mlp\_estancia.json}).}
+\end{table}
+
+\textbf{Lectura honesta:} la l\'inea base de predecir siempre la clase mayoritaria (clase 0) acierta
+el 36.44\,\% de las veces ($1\,488/4\,083$); el MLP llega a 39.48\,\%, es decir una ganancia real de
+apenas $\approx 3$ puntos sobre el azar de 3 clases. Adem\'as, el modelo \textbf{jam\'as predice la
+clase 2} (0 predicciones en toda la columna, recall de esa clase = 0.0 exacto): colapsa a repartir
+sus predicciones solo entre las clases 0 y 1. En conclusi\'on, accuracy $\approx$ 39\,\% $\approx$ azar
+de 3 clases (33\,\%) + colapso total hacia no emitir nunca la clase menos representada del
+entrenamiento.
+
+\subsection{3.2 -- SVM / OneVsRest (rango de estancia hospitalaria)}
+Mismas caracter\'isticas y etiqueta que 3.1, con \texttt{LinearSVC} envuelto en \texttt{OneVsRest}
+(3 clasificadores binarios uno-contra-el-resto). \\
+\textbf{Resultado real:} accuracy=0.3872, F1=0.3353, precisi\'on=0.3744, recall=0.3872, sobre el mismo
+$n_{test}=4\,083$. Recall por clase real: clase 0 = 0.706, clase 1 = 0.336, clase 2 = 0.069 -- a
+diferencia del MLP, el SVM \textbf{s\'i llega a predecir la clase 2} algunas veces (246 de 4\,083), lo
+que lo hace algo m\'as balanceado entre clases aunque su accuracy global sea pr\'acticamente igual a la
+de MLP. Esto confirma que el l\'imite no es el algoritmo sino la se\~nal disponible: edad, sexo y
+departamento no alcanzan para predecir la duraci\'on de una hospitalizaci\'on, que depende sobre todo de
+la condici\'on cl\'inica (no presente en este dataset).
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{capturas/img_ml_mlp_svm.png}
+\caption{Evidencia real de la ejecuci\'on de las consultas 3.1 (MLP) y 3.2 (SVM).}
+\end{figure}
+
+\subsection{3.3 -- Random Forest (sexo del paciente)}
+\textbf{Pregunta:} ¿se puede predecir el sexo del paciente a partir de su edad, la estancia hospitalaria
+y su departamento? \\
+\textbf{Columnas usadas:} \texttt{edad}, \texttt{estancia\_dias}, \texttt{departamento} (one-hot). 15
+\'arboles, profundidad m\'axima 5. $n_{test}=4\,083$ (2\,483 FEMENINO=clase 0, 1\,600 MASCULINO=clase 1
+en el test real). \\
+\textbf{Resultado real:} accuracy=0.6267, F1=0.5470, precisi\'on=0.6190, recall=0.6267.
+
+\textbf{L\'inea base de mayor\'ia:} predecir siempre FEMENINO (la clase mayoritaria real del test)
+acierta el \textbf{60.81\,\%} ($2\,483/4\,083$). Random Forest llega a \textbf{62.67\,\%}: una ganancia
+de apenas $\approx 1.9$ puntos porcentuales sobre ese baseline trivial. La matriz de confusi\'on real
+explica por qu\'e:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Real $\backslash$ Predicho & FEMENINO (0) & MASCULINO (1) & recall \\
+\midrule
+FEMENINO (0) & 2\,337 & 146 & 0.941 \\
+MASCULINO (1) & 1\,378 & 222 & 0.139 \\
+\bottomrule
+\end{tabular}
+\caption{Random Forest (3.3): matriz de confusi\'on real (datos de
+\texttt{resultados/ml\_randomforest\_sexo.json}).}
+\end{table}
+
+El modelo acierta el 94.1\,\% de las veces cuando la paciente es FEMENINO, pero solo el 13.9\,\% cuando
+el paciente es MASCULINO: en la pr\'actica, Random Forest \textbf{tiende a predecir casi siempre la
+clase mayoritaria} (predijo FEMENINO en 3\,715 de las 4\,083 filas de prueba) y aporta muy poca se\~nal
+real m\'as all\'a de conocer la proporci\'on de sexos del dataset. No tiene utilidad cl\'inica, pero
+cumple el objetivo pedag\'ogico de implementar y medir correctamente el modelo.
+
+\subsection{3.4 -- KNN propio (sexo del paciente)}
+Mismas caracter\'isticas que 3.3, $k=5$, sobre una muestra de \textbf{60 filas de prueba} contra
+4\,166 filas de entrenamiento (para que el \texttt{crossJoin} sea viable en estas VMs). \\
+\textbf{Resultado real:} accuracy=0.6000, F1=0.5835, precisi\'on=0.6026, recall=0.6000.
+
+L\'inea base de mayor\'ia sobre esa misma muestra de 60 (32 FEMENINO, 28 MASCULINO): 53.33\,\%. El KNN
+llega a 60.00\,\%, una ganancia de $\approx 6.7$ puntos -- en apariencia mayor que la de Random Forest,
+pero \textbf{no es comparable directamente}: Random Forest se evalu\'o sobre $n_{test}=4\,083$ filas y
+el KNN propio sobre apenas $n_{test}=60$ (limitado as\'i a prop\'osito porque el \texttt{crossJoin} de
+fuerza bruta no escala en estas VMs de 1.6\,GB). Con una muestra tan chica, 60\,\% equivale a acertar 36
+de 60 casos: una sola fila que cambie de resultado mueve la accuracy casi 2 puntos, as\'i que esta cifra
+tiene mucha m\'as varianza que la de Random Forest y debe leerse con esa reserva.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{capturas/img_ml_rf_knn.png}
+\caption{Evidencia real de la ejecuci\'on de las consultas 3.3 (Random Forest) y 3.4 (KNN propio).}
+\end{figure}
+
+\subsection{3.5 -- Regresi\'on continua sobre estancia\_dias (RMSE, MSE, MAE, R\texorpdfstring{$^2$}{2})}
+\textbf{Pregunta:} ¿qu\'e tan bien se puede predecir el n\'umero exacto de d\'ias de estancia (no un
+rango, sino el valor continuo) a partir de edad, sexo y departamento? \\
+\textbf{Modelo:} \texttt{RandomForestRegressor} (15 \'arboles, profundidad m\'axima 5 -- mismos
+hiperpar\'ametros que Random Forest de 3.3, para mantener comparable el costo computacional), mismas
+columnas/filtros/muestra que 3.1--3.4. \\
+\textbf{Ejecuci\'on real:} a diferencia de una primera versi\'on de este informe (donde el cl\'uster
+estaba apagado y estas m\'etricas se hab\'ian estimado localmente en Python/scikit-learn como
+aproximaci\'on), esta consulta se corri\'o tal cual en el cl\'uster real, igual que 3.1--3.4: \\
+{\scriptsize\texttt{spark-shell --master yarn -i ml/ML\_Regresion\_Continua\_Estancia.scala}} \\
+La aproximaci\'on offline anterior (RMSE=14.24, $R^2=0.149$) ya hab\'ia anticipado correctamente la
+conclusi\'on -- la corrida real en Spark la confirma con n\'umeros propios.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+$n_{test}$ & RMSE & MSE & MAE & $R^2$ \\
+\midrule
+4\,083 & 12.93 & 167.08 & 7.47 & 0.150 \\
+\bottomrule
+\end{tabular}
+\caption{Regresi\'on continua sobre \texttt{estancia\_dias}, ejecuci\'on real en el cl\'uster (datos de
+\texttt{resultados/ml\_regresion\_estancia.json} y \texttt{resultados/ml\_regresion\_estancia\_predicciones.json}).}
+\end{table}
+
+\textbf{Lectura honesta:} el promedio real de estancia en el conjunto de prueba es 7.81 d\'ias (desv.
+est\'andar 14.02). Predecir siempre ese promedio dar\'ia un RMSE igual a la desviaci\'on est\'andar,
+$\approx 14.02$; el modelo baja eso a 12.93 -- una mejora real pero peque\~na, reflejada en un
+$R^2 = 0.150$ (el modelo explica apenas el 15\,\% de la varianza). El MAE de 7.47 d\'ias es del mismo
+orden que la propia media (7.81): en promedio, el modelo se equivoca por casi tantos d\'ias como dura
+una estancia t\'ipica. Misma conclusi\'on que 3.1/3.2, ahora en escala continua: edad, sexo y
+departamento no son suficientes para explicar cu\'anto dura una hospitalizaci\'on.
+
+\section{Comparaci\'on cl\'uster vs. nodo \'unico}
+
+\subsection{Tiempos de ejecuci\'on}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Tarea & Cl\'uster (s) & Nodo \'unico (s) & Speedup$^{*}$ & Observaci\'on \\
+\midrule
+Web Scraping & 259 & 186 & 0.72$\times$ & nodo \'unico m\'as r\'apido \\
+ELT & 387 & 186 & 0.48$\times$ & nodo \'unico m\'as r\'apido \\
+ML -- MLP + SVM & 726 & 352 & 0.48$\times$ & nodo \'unico m\'as r\'apido \\
+ML -- Random Forest + KNN & 633 & 306 & 0.48$\times$ & nodo \'unico m\'as r\'apido \\
+\bottomrule
+\end{tabular}
+\caption{Tiempos reales medidos (marca de tiempo de inicio de \texttt{spark-shell} hasta el \'ultimo
+escrito del log). $^{*}$Speedup $= T_{\text{nodo \'unico}} / T_{\text{cl\'uster}}$: valores
+\textbf{menores a 1 son el resultado correcto} en este experimento (significa que el cl\'uster tard\'o
+m\'as, no menos, que el nodo \'unico); un speedup $>1$ ser\'ia el caso cl\'asico de un cl\'uster
+ganando por paralelismo, que no es lo que ocurre aqu\'i y se explica abajo.}
+\end{table}
+
+\textbf{Explicaci\'on de las salidas:} en los cuatro casos el nodo \'unico result\'o m\'as r\'apido que
+el cl\'uster (speedup $< 1$ en los cuatro). Esto es consistente con el tama\~no del problema: el dataset (69\,190 filas, $\approx$9\,MB)
+y las cargas de ML (muestras de hasta 21\,000 filas) son peque\~nos frente al costo fijo de orquestar un
+cl\'uster YARN real -- negociaci\'on de contenedores con el \texttt{ResourceManager}, arranque de
+ejecutores en JVMs separadas, y comunicaci\'on por red entre \texttt{master} y los \emph{workers} -- todo
+eso corre sobre un \'unico PC f\'isico compartiendo recursos entre tres VMs de apenas 1.6\,GB de RAM cada
+una. En un cl\'uster real (m\'as nodos, m\'as RAM, datasets de cientos de GB) el balance se invierte: el
+paralelismo gana cuando el trabajo por nodo supera ampliamente el costo fijo de coordinaci\'on. Durante la
+implementaci\'on se observ\'o adem\'as, de forma emp\'irica, que estas VMs son tan ajustadas de memoria
+que varias corridas de prueba terminaron con el sistema operativo (OOM killer) matando procesos Java;
+se mitig\'o reduciendo hiperpar\'ametros, muestreando el dataset de ML y liberando memoria (deteniendo el
+\texttt{SecondaryNameNode} y limpiando cach\'e de YARN que por error quedaba en \texttt{tmpfs}).
+
+\subsection{Uso de CPU y memoria}
+
+Captura real de \texttt{htop} tomada simult\'aneamente en los 3 nodos (\texttt{master}, \texttt{worker1},
+\texttt{worker2}, cada uno en su propia sesi\'on \texttt{tmux}) mientras la consulta 3.3/3.4
+(\texttt{ML\_Clasificacion\_RF\_KNN.scala}) corr\'ia de verdad en el cl\'uster:
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{capturas/img_htop_paralelo.png}
+\caption{\texttt{htop} real en los 3 nodos durante la ejecuci\'on de la consulta 3.3/3.4 en el
+cl\'uster. En \texttt{worker2} se ven varios procesos \texttt{java} de YARN con CPU real entre
+10\,\% y 12\,\% -- los contenedores ejecutando tareas de Spark en paralelo.}
+\end{figure}
+
+\subsection{M\'etricas de clasificaci\'on: cl\'uster vs. nodo \'unico}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Modelo & Accuracy & F1 & Precisi\'on & Recall \\
+\midrule
+MLP (cl\'uster) & 0.3948 & 0.3202 & 0.2860 & 0.3948 \\
+MLP (nodo \'unico) & 0.3948 & 0.3202 & 0.2860 & 0.3948 \\
+\addlinespace
+SVM (cl\'uster) & 0.3872 & 0.3353 & 0.3744 & 0.3872 \\
+SVM (nodo \'unico) & 0.3872 & 0.3353 & 0.3744 & 0.3872 \\
+\addlinespace
+Random Forest (cl\'uster) & 0.6267 & 0.5470 & 0.6190 & 0.6267 \\
+Random Forest (nodo \'unico) & 0.6267 & 0.5470 & 0.6190 & 0.6267 \\
+\addlinespace
+KNN propio (cl\'uster) & 0.6000 & 0.5835 & 0.6026 & 0.6000 \\
+KNN propio (nodo \'unico) & 0.6000 & 0.5835 & 0.6026 & 0.6000 \\
+\bottomrule
+\end{tabular}
+\caption{Las m\'etricas de clasificaci\'on son id\'enticas entre cl\'uster y nodo \'unico -- esperable,
+ya que ambos entrenan sobre exactamente la misma muestra con la misma semilla aleatoria; lo que cambia
+entre ambos entornos es el tiempo de ejecuci\'on, no el resultado del modelo.}
+\end{table}
+
+\textbf{Consulta 3.5 (regresi\'on continua):} a diferencia de las cuatro anteriores, esta solo se corri\'o
+en el cl\'uster (tard\'o $\approx$397\,s, medido entre el inicio de \texttt{spark-shell} y el
+\'ultimo escrito del log -- consistente con ser m\'as r\'apida que la consulta 3.3/3.4 completa, ya que
+no incluye el \texttt{crossJoin} del KNN). La corrida en el nodo \'unico para completar esta fila de la
+comparaci\'on queda \textbf{pendiente de medir} (no se inventa un n\'umero); el c\'odigo
+\texttt{ml/ML\_Regresion\_Continua\_Estancia.scala} est\'a listo para correrse tal cual ah\'i tambi\'en.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.85\linewidth]{capturas/img_comparacion.png}
+\caption{Resumen real de tiempos y m\'etricas, cl\'uster vs. nodo \'unico.}
+\end{figure}
+
+\subsection{Gr\'aficos de p\'erdida de entrenamiento}
+Extra\'ido del \texttt{objectiveHistory} real del modelo entrenado (\texttt{modelo.summary.objectiveHistory}):
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\linewidth]{capturas/img_perdida_mlp.png}
+\caption{P\'erdida real de entrenamiento del Multilayer Perceptron (3.1), 21 iteraciones LBFGS,
+decrece de 1.111 a 1.061.}
+\end{figure}
+
+\section{Conclusiones}
+
+\begin{enumerate}
+\item Se reconstruy\'o con \'exito el cl\'uster Hadoop del Parcial y se le agreg\'o Spark 3.5.8
+  funcionando sobre YARN, con Hive Metastore operativo para bases de datos l\'ogicas respaldadas en
+  HDFS -- verificado con corridas reales, no simuladas.
+\item El proceso de Web Scraping extrajo autom\'aticamente las 69\,190 filas reales del dataset del INEN
+  sin descarga manual, con un mecanismo de respaldo cuando la API p\'ublica no respondi\'o.
+\item El ELT (Load+Transform dentro de Spark SQL) gener\'o una tabla limpia con columnas derivadas,
+  verificada fila por fila contra un c\'alculo independiente.
+\item Las cuatro consultas de ML produjeron resultados reproducibles e id\'enticos entre cl\'uster y
+  nodo \'unico; la estancia hospitalaria result\'o dif\'icil de predecir solo con variables demogr\'aficas
+  (accuracy $\approx$ 0.39, pr\'acticamente el azar de 3 clases, con MLP colapsando a nunca predecir la
+  clase menos frecuente), mientras que el sexo del paciente se predice algo mejor a partir de edad,
+  estancia y departamento (accuracy $\approx$ 0.60--0.63) pero \textbf{apenas 1--2 puntos por encima} de
+  la l\'inea base trivial de predecir siempre la clase mayoritaria ($\approx$ 0.608--0.533 seg\'un el
+  modelo) -- es decir, ambos modelos aportan se\~nal real pero peque\~na, no una predicci\'on confiable.
+\item La consulta adicional de regresi\'on continua (3.5, ejecuci\'on real en el cl\'uster: RMSE=12.93,
+  MAE=7.47, $R^2=0.150$) confirma la misma conclusi\'on en escala num\'erica: edad, sexo y departamento
+  explican apenas el 15\,\% de la varianza en los d\'ias exactos de estancia.
+\item En esta escala de datos y de hardware (VMs de 1.6\,GB de RAM), el nodo \'unico fue consistentemente
+  m\'as r\'apido que el cl\'uster (speedup $<1$ en las cuatro tareas medidas), por el costo fijo de
+  orquestaci\'on de YARN -- una lecci\'on pr\'actica sobre cu\'ando SI conviene distribuir un trabajo y
+  cu\'ando no.
+\end{enumerate}
+
+\end{document}

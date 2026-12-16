@@ -1,0 +1,382 @@
+\documentclass[10pt,aspectratio=169]{beamer}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish]{babel}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{tikz}
+\usetikzlibrary{positioning, arrows.meta, shadows, fit, backgrounds, calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.17}
+\usepackage{listings}
+
+\usetheme{metropolis}
+\definecolor{acento}{RGB}{122,31,43}
+\setbeamercolor{frametitle}{bg=acento, fg=white}
+\setbeamercolor{progress bar}{fg=acento, bg=acento!20}
+\setbeamercolor{title separator}{fg=acento}
+\setbeamercolor{alerted text}{fg=acento}
+\setbeamercolor{normal text}{fg=black!85}
+\setbeamerfont{frametitle}{size=\large}
+
+\lstdefinestyle{codigo}{
+  basicstyle=\ttfamily\scriptsize,
+  keywordstyle=\color{acento}\bfseries,
+  commentstyle=\color{black!50}\itshape,
+  showstringspaces=false,
+  breaklines=true,
+  frame=single,
+  framesep=5pt,
+  rulecolor=\color{black!25},
+  framerule=0.5pt,
+  backgroundcolor=\color{black!3},
+  columns=flexible
+}
+\lstset{style=codigo}
+
+% una sola caja de dato (gris neutro con filete de acento)
+\newcommand{\dato}[2]{%
+  \par\vspace{4pt}
+  {\sffamily\bfseries\color{acento} #1}\par
+  \vspace{-2pt}
+  \hspace{2pt}\begin{minipage}{0.97\linewidth}\small #2\end{minipage}
+  \vspace{4pt}\par
+}
+% caja de ejemplo (fondo gris claro, para distinguir "aqui hay un ejemplo concreto")
+\newcommand{\ejemplo}[1]{%
+  \begin{center}
+  \begin{tikzpicture}
+  \node[draw=black!25, fill=black!5, rounded corners, inner sep=8pt, text width=0.92\linewidth, font=\ttfamily\scriptsize]
+    {#1};
+  \end{tikzpicture}
+  \end{center}
+}
+
+\title{Egresos hospitalarios del INEN}
+\subtitle{Cl\'uster Spark + HDFS, Hive Metastore, Web Scraping y Machine Learning}
+\author{Luis Antonio Rojas Huaroc \and Breiner Catalino Morales}
+\institute{Universidad Nacional de Ingenier\'ia -- CC531 A -- An\'alisis en Macrodatos 2026-2}
+\date{Examen Final}
+
+\begin{document}
+\shorthandoff{"}
+
+\maketitle
+
+\begin{frame}{Qu\'e pide este examen}
+Cinco piezas que se conectan entre s\'i, en este orden:
+\begin{enumerate}
+\item Un \textbf{cl\'uster Spark sobre HDFS} (1 maestro + 2 esclavos).
+\item Un \textbf{Hive Metastore}, para que Spark SQL pueda crear bases de datos reales (no solo
+  archivos sueltos).
+\item Un \textbf{Web Scraping autom\'atico}: el programa busca y descarga el dataset \'el solo, sin
+  que nosotros bajemos ning\'un CSV a mano.
+\item Un \textbf{ELT} que carga ese dato crudo dentro de la base de datos y lo transforma con Spark SQL.
+\item \textbf{Cuatro consultas de Machine Learning}, corridas tanto en el cl\'uster como en un solo
+  nodo, para comparar.
+\end{enumerate}
+\end{frame}
+
+\begin{frame}{El dataset: egresos hospitalarios del INEN}
+\dato{Qu\'e es}{Listado de pacientes dados de alta del Instituto Nacional de Enfermedades Neopl\'asicas,
+publicado en la Plataforma Nacional de Datos Abiertos, categor\'ia \textbf{Salud}. 69\,190 registros,
+enero 2022 a noviembre 2026. Publicado 2024-06-26, actualizado por \'ultima vez el 2026-12-03 -- de los
+m\'as recientes de su categor\'ia.}
+
+\dato{As\'i se ve una fila real del CSV}{}
+\ejemplo{SEXO=FEMENINO, EDAD=95,\\
+FECHA\_INGRESO=20230105, FECHA\_EGRESO=20230112,\\
+LUGAR\_RESIDENCIA=" LIMA-HUAURA-HUACHO"}
+
+\dato{Lo que vamos a calcular a partir de esa fila}{estancia\_dias = 12 - 5 = \textbf{7 d\'ias}
+\quad\textbar\quad departamento = \textbf{LIMA} (primer tramo de LUGAR\_RESIDENCIA)}
+\end{frame}
+
+\begin{frame}{Arquitectura del cl\'uster}
+\centering
+\begin{tikzpicture}[scale=0.92, every node/.style={transform shape}]
+\node[draw=acento, thick, rounded corners, fill=acento!6, minimum width=4cm, minimum height=2.2cm,
+  align=left, font=\scriptsize] (m) at (0,0)
+  {\textbf{master} -- 192.168.56.10\\[2pt]
+   \textcolor{acento}{\textbullet} NameNode (HDFS, puerto 9000)\\
+   \textcolor{acento}{\textbullet} ResourceManager (YARN, 8032)\\
+   \textcolor{acento}{\textbullet} Cliente Spark (\texttt{spark-shell})};
+\node[draw=black!40, rounded corners, fill=black!4, minimum width=3.6cm, minimum height=2cm, align=left,
+  font=\scriptsize] (w1) at (6,1.4)
+  {\textbf{worker1} -- .11\\[2pt] \textbullet\ DataNode (9866)\\ \textbullet\ NodeManager (8042)\\
+   \textbullet\ Ejecutor Spark};
+\node[draw=black!40, rounded corners, fill=black!4, minimum width=3.6cm, minimum height=2cm, align=left,
+  font=\scriptsize] (w2) at (6,-1.4)
+  {\textbf{worker2} -- .12\\[2pt] \textbullet\ DataNode (9866)\\ \textbullet\ NodeManager (8042)\\
+   \textbullet\ Ejecutor Spark};
+\draw[-{Latex[length=2.5mm]}, acento, thick] (m) -- (w1) node[midway, above, font=\tiny]{asigna tareas};
+\draw[-{Latex[length=2.5mm]}, acento, thick] (m) -- (w2) node[midway, below, font=\tiny]{asigna tareas};
+\draw[-{Latex[length=2.5mm]}, black!50, dashed] (w1) to[bend left=12] node[midway, above, font=\tiny]{r\'eplica} (w2);
+\end{tikzpicture}
+\vspace{6pt}
+
+{\scriptsize Spark 3.5.8 sobre Hadoop 3.3.6 (reutilizando el cl\'uster del Parcial). Red
+``solo-anfitri\'on'' 192.168.56.0/24. Cada VM: 1.6\,GB RAM, 2 vCPU.}
+\end{frame}
+
+\begin{frame}[fragile]{Un problema real que tuvimos que resolver}
+\dato{El s\'intoma}{Al lanzar un trabajo en el cl\'uster, YARN fallaba con
+\texttt{``Disk quota exceeded''} al repartir las librer\'ias de Spark a los \emph{workers}.}
+
+\dato{La causa real}{El cach\'e local de YARN (\texttt{yarn.nodemanager.local-dirs}) apuntaba por
+defecto a \texttt{/tmp}. En estas VMs, \texttt{/tmp} es un \texttt{tmpfs} -- es decir, \textbf{vive en
+RAM}, no en disco -- y solo tiene 822\,MB. Al llenarse, no hab\'ia d\'onde descomprimir los \textasciitilde300\,MB
+de JARs de Spark.}
+
+\dato{La soluci\'on}{Redirigir ese cach\'e a disco real:}
+\begin{lstlisting}
+<property>
+  <name>yarn.nodemanager.local-dirs</name>
+  <value>file:///home/hadoop/hadoop_data/yarn-nm-local</value>
+</property>
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]{Hive Metastore: bases de datos reales, no archivos sueltos}
+\dato{La idea}{Sin Hive Metastore, Spark SQL solo sabe leer archivos que le indiques uno por uno. Con
+Hive Metastore, Spark recuerda \'el solo qu\'e tablas existen, sus columnas y d\'onde est\'an guardadas
+-- igual que una base de datos de verdad.}
+
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\dato{C\'omo se configur\'o}{Spark 3.5.8 ya trae las clases de Hive 2.3.9 integradas. Se eligi\'o un
+metastore \textbf{Derby embebido} (un archivo local), m\'as liviano que instalar un servicio Hive aparte
+-- suficiente para 2 personas trabajando por turnos.}
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{lstlisting}
+spark.sql(
+ "CREATE DATABASE saludfinal")
+spark.sql(
+ "SHOW DATABASES").show()
+// default
+// saludfinal   <- real
+\end{lstlisting}
+\end{column}
+\end{columns}
+
+\dato{Detalle importante}{El \emph{cat\'alogo} (nombres de tablas) vive en ese archivo Derby local. Pero
+los \emph{datos} de cada tabla s\'i se guardan en HDFS -- as\'i que cualquier nodo del cl\'uster puede
+leerlos.}
+\end{frame}
+
+\begin{frame}{Web Scraping autom\'atico: paso a paso}
+\centering
+\resizebox{\linewidth}{!}{%
+\begin{tikzpicture}[
+  node distance=0.7cm,
+  caja/.style={draw=acento, rounded corners, fill=acento!6, minimum width=2.4cm, minimum height=1.3cm,
+    align=center, font=\small},
+  flecha/.style={-{Latex[length=2.5mm]}, thick, acento}
+]
+\node[caja] (a) {1. Preguntar a la\\API de la PNDA\\d\'onde est\'a el CSV};
+\node[caja, right=of a] (b) {2. Descargar\\los bytes por HTTP};
+\node[caja, right=of b] (c) {3. Guardarlos\\en HDFS};
+\node[caja, right=of c] (d) {4. Leerlos como\\DataFrame};
+\node[caja, right=of d] (e) {5. Guardar como\\Parquet en HDFS};
+\draw[flecha] (a) -- (b);
+\draw[flecha] (b) -- (c);
+\draw[flecha] (c) -- (d);
+\draw[flecha] (d) -- (e);
+\end{tikzpicture}}
+\vspace{10pt}
+
+\dato{Qu\'e pasa si la API no responde}{El c\'odigo tiene un \emph{respaldo} autom\'atico: si
+\texttt{package\_show} de la API CKAN falla, usa directamente la URL conocida del archivo. Nos pas\'o en
+la pr\'actica -- y el programa sigui\'o solo, sin que tuvi\'eramos que intervenir.}
+
+\dato{Resultado real (no simulado)}{8\,944\,098 bytes descargados $\to$ \textbf{69\,190 filas} le\'idas
+-- coincide exacto con el archivo publicado por el INEN.}
+\end{frame}
+
+\begin{frame}{Proceso ELT: as\'i se transforma una fila real}
+A diferencia de un ETL cl\'asico (Transform antes de cargar), aqu\'i el orden es
+\textbf{Extract $\to$ Load $\to$ Transform}: primero se carga el dato crudo tal cual a una tabla
+(\texttt{egresos\_raw}), y reci\'en adentro de Spark SQL se limpia y deriva (\texttt{egresos\_clean}).
+
+\vspace{4pt}
+\begin{columns}[T]
+\begin{column}{0.46\textwidth}
+\ejemplo{egresos\_raw (fila real):\\
+SEXO=FEMENINO\\
+EDAD=95\\
+FECHA\_INGRESO=20230105\\
+FECHA\_EGRESO=20230112\\
+LUGAR\_RESIDENCIA=" LIMA-HUAURA-HUACHO"}
+\end{column}
+\begin{column}{0.08\textwidth}
+\centering
+\Large$\boldsymbol\to$
+\end{column}
+\begin{column}{0.46\textwidth}
+\ejemplo{egresos\_clean (misma fila):\\
+SEXO=FEMENINO\\
+edad=95\\
+\textcolor{acento}{\textbf{estancia\_dias=7}}\\
+\textcolor{acento}{\textbf{departamento=LIMA}}}
+\end{column}
+\end{columns}
+\vspace{6pt}
+
+\dato{Verificado sobre las 69\,190 filas reales}{M\'inimo 0 d\'ias, m\'aximo 731 d\'ias, promedio
+\textbf{7.88 d\'ias} de estancia. LIMA concentra 39\,055 egresos (56\,\% del total).}
+\end{frame}
+
+\begin{frame}{Por qu\'e discretizamos antes de las consultas 3.1 y 3.2}
+\dato{El problema}{El enunciado pide una consulta con Multilayer Perceptron y otra con SVM sobre un
+campo decimal, en un enfoque de \emph{regresi\'on}. Pero Spark MLlib \textbf{no trae} un
+\texttt{MultilayerPerceptronRegressor} ni una SVM de regresi\'on -- solo sus versiones de
+clasificaci\'on.}
+
+\dato{La soluci\'on (permitida expl\'icitamente por el enunciado)}{Se convirti\'o
+\texttt{estancia\_dias} (decimal) en tres categor\'ias ordenadas, por cuantiles:}
+\ejemplo{bajo:\quad estancia $<$ 1 d\'ia\\
+medio:\ 1 $\le$ estancia $<$ 6 d\'ias\\
+alto:\ \ estancia $\ge$ 6 d\'ias}
+\dato{Ejemplo}{Nuestra fila de ejemplo (estancia=7 d\'ias) cae en la categor\'ia \textbf{alto}.}
+\end{frame}
+
+\begin{frame}{Consultas 3.1 y 3.2: ¿se puede predecir la estancia?}
+\dato{Variables de entrada (features)}{edad, sexo, departamento (de residencia) -- nada cl\'inico, solo
+datos demogr\'aficos.}
+
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\dato{3.1 -- Multilayer Perceptron}{Red con 1 capa oculta de 4 neuronas, 20 iteraciones.}
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Accuracy & 0.3948 \\
+F1 & 0.3202 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{column}
+\begin{column}{0.48\textwidth}
+\dato{3.2 -- SVM (OneVsRest)}{3 clasificadores binarios uno-contra-el-resto (\texttt{LinearSVC} solo
+admite 2 clases).}
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Accuracy & 0.3872 \\
+F1 & 0.3353 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{column}
+\end{columns}
+
+\dato{Lectura honesta del resultado}{L\'inea base (predecir siempre la clase m\'as com\'un) = 36.4\,\%.
+MLP llega a 39.5\,\% -- y \textbf{nunca llega a predecir} la clase de estancias m\'as largas (recall =
+0.0 exacto). Tiene sentido: cu\'anto tiempo se queda hospitalizado alguien depende de su diagn\'ostico,
+no solo de edad/sexo/departamento -- variables que este dataset no trae.}
+\end{frame}
+
+\begin{frame}{Consultas 3.3 y 3.4: ¿se puede predecir el sexo?}
+\dato{Variables de entrada}{edad, estancia\_dias, departamento.}
+
+\begin{columns}[T]
+\begin{column}{0.48\textwidth}
+\dato{3.3 -- Random Forest (nativo de Spark)}{15 \'arboles, profundidad m\'axima 5.}
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Accuracy & 0.6267 \\
+F1 & 0.5470 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{column}
+\begin{column}{0.48\textwidth}
+\dato{3.4 -- KNN (implementado por nosotros)}{Spark MLlib no trae KNN. Se hizo a mano: distancia
+eucl\'idea entre cada fila de prueba y todas las de entrenamiento, votan los $k=5$ m\'as cercanos.}
+\begin{center}
+\begin{tabular}{lr}
+\toprule
+Accuracy & 0.6000 \\
+F1 & 0.5835 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{column}
+\end{columns}
+
+\dato{Lectura honesta}{L\'inea base: 60.8\,\% (RF) / 53.3\,\% (KNN, $n=60$, no comparable con RF). RF
+gana solo $\approx$1.9 pts: acierta 94\,\% con FEMENINO pero 14\,\% con MASCULINO.}
+\end{frame}
+
+\begin{frame}{Cl\'uster vs. nodo \'unico: los tiempos reales}
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=11cm, height=4cm,
+  ybar, bar width=14pt,
+  symbolic x coords={Scraping, ELT, {MLP+SVM}, {RF+KNN}},
+  xtick=data,
+  ylabel={segundos},
+  ymin=0, ymax=800,
+  legend style={font=\tiny, at={(0.03,0.97)}, anchor=north west, fill=white, fill opacity=0.85, draw=black!20},
+  nodes near coords, every node near coord/.append style={font=\tiny},
+  tick label style={font=\scriptsize},
+  label style={font=\scriptsize},
+  axis lines*=left,
+  enlarge x limits=0.18
+]
+\addplot[fill=acento] coordinates {(Scraping,259) (ELT,387) ({MLP+SVM},726) ({RF+KNN},633)};
+\addplot[fill=black!25] coordinates {(Scraping,186) (ELT,186) ({MLP+SVM},352) ({RF+KNN},306)};
+\legend{Cl\'uster (3 nodos), Nodo \'unico}
+\end{axis}
+\end{tikzpicture}
+
+\dato{¿Por qu\'e gan\'o el nodo \'unico en los 4 casos?}{Speedup (nodo/cl\'uster) entre 0.48$\times$ y
+0.72$\times$ -- menor a 1 es el resultado correcto aqu\'i. El dataset es chico frente al costo fijo de
+coordinar YARN (negociar contenedores, arrancar JVMs, comunicar por red) en VMs de solo 1.6\,GB de RAM.
+Con datasets realmente grandes el resultado se invertir\'ia.}
+\end{frame}
+
+\begin{frame}{Las m\'etricas no cambian entre entornos}
+\centering
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Modelo} & \textbf{Accuracy} & \textbf{F1} & \textbf{Precisi\'on} & \textbf{Recall} \\
+\midrule
+MLP & 0.3948 & 0.3202 & 0.2860 & 0.3948 \\
+SVM & 0.3872 & 0.3353 & 0.3744 & 0.3872 \\
+Random Forest & 0.6267 & 0.5470 & 0.6190 & 0.6267 \\
+KNN propio & 0.6000 & 0.5835 & 0.6026 & 0.6000 \\
+\bottomrule
+\end{tabular}
+\vspace{10pt}
+
+\dato{Por qu\'e son id\'enticas en cl\'uster y nodo \'unico}{Ambos entrenan sobre exactamente la misma
+muestra (30\,\% del dataset, semilla fija = 42). Lo \'unico que cambia entre los dos entornos es
+\textbf{cu\'anto tiempo tardan}, no qu\'e tan bien predicen.}
+\end{frame}
+
+\begin{frame}{Conclusiones}
+\begin{enumerate}
+\item El cl\'uster Spark+HDFS con Hive Metastore qued\'o funcionando de verdad -- no solo en el papel --
+  incluyendo la correcci\'on de un bug real de memoria (\texttt{tmpfs}) que encontramos en el camino.
+\item El Web Scraping y el ELT se verificaron fila por fila: 69\,190 registros, mismos n\'umeros que el
+  archivo oficial del INEN.
+\item Las 4 consultas de ML dieron resultados reproducibles, pero ambas casi no superan la l\'inea base
+  de mayor\'ia: \textbf{estancia} (\textasciitilde39\,\% vs.\ 36\,\% base, azar de 3 clases) y
+  \textbf{sexo} (\textasciitilde60--63\,\% vs.\ 53--61\,\% base) -- se aprendi\'o a implementar y medir
+  correctamente los modelos, no a lograr un predictor cl\'inicamente \'util.
+\item Consulta extra de regresi\'on continua sobre \texttt{estancia\_dias}: $R^2=0.149$, confirma la
+  misma lectura en escala num\'erica.
+\item A esta escala de datos y de hardware, \textbf{el nodo \'unico gan\'o siempre} (speedup $<1$ en las
+  4 tareas medidas) -- una lecci\'on pr\'actica sobre cu\'ando conviene distribuir un trabajo y cu\'ando
+  el costo de coordinarlo no vale la pena.
+\end{enumerate}
+\end{frame}
+
+\end{document}

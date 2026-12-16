@@ -1,0 +1,22 @@
+{
+  "modelo": "RandomForestRegressor (sklearn, local -- equivalente a RandomForestRegressor de Spark MLlib)",
+  "features": [
+    "edad",
+    "SEXO_FEMENINO",
+    "SEXO_MASCULINO",
+    "departamento_bucket_ANCASH",
+    "departamento_bucket_CAJAMARCA",
+    "departamento_bucket_ICA",
+    "departamento_bucket_LIMA",
+    "departamento_bucket_OTRO",
+    "departamento_bucket_PIURA"
+  ],
+  "n_train": 16605,
+  "n_test": 4152,
+  "rmse": 14.239581094286217,
+  "mse": 202.76566974075348,
+  "mae": 7.742863169489818,
+  "r2": 0.14877124439926281,
+  "media_real_test": 8.118256262042388,
+  "std_real_test": 15.43570165596569
+}

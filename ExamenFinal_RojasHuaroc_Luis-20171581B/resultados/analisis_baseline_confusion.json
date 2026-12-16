@@ -1,0 +1,169 @@
+{
+  "mlp_estancia": {
+    "n_test": 4083,
+    "distribucion_label_real": {
+      "0": 1488,
+      "1": 1319,
+      "2": 1276
+    },
+    "distribucion_predicciones": {
+      "0": 1407,
+      "1": 2676
+    },
+    "clase_mayoritaria": 0,
+    "baseline_accuracy_mayoria": 0.36443791329904485,
+    "modelo_accuracy": 0.3948077394072986,
+    "matriz_confusion_orden_clases": [
+      0,
+      1,
+      2
+    ],
+    "matriz_confusion": [
+      [
+        661,
+        827,
+        0
+      ],
+      [
+        368,
+        951,
+        0
+      ],
+      [
+        378,
+        898,
+        0
+      ]
+    ],
+    "recall_por_clase": {
+      "0": 0.4442204301075269,
+      "1": 0.7210007581501138,
+      "2": 0.0
+    },
+    "soporte_por_clase": {
+      "0": 1488,
+      "1": 1319,
+      "2": 1276
+    }
+  },
+  "svm_estancia": {
+    "n_test": 4083,
+    "distribucion_label_real": {
+      "0": 1488,
+      "1": 1319,
+      "2": 1276
+    },
+    "distribucion_predicciones": {
+      "0": 2592,
+      "1": 1245,
+      "2": 246
+    },
+    "clase_mayoritaria": 0,
+    "baseline_accuracy_mayoria": 0.36443791329904485,
+    "modelo_accuracy": 0.3872152828802351,
+    "matriz_confusion_orden_clases": [
+      0,
+      1,
+      2
+    ],
+    "matriz_confusion": [
+      [
+        1050,
+        349,
+        89
+      ],
+      [
+        807,
+        443,
+        69
+      ],
+      [
+        735,
+        453,
+        88
+      ]
+    ],
+    "recall_por_clase": {
+      "0": 0.7056451612903226,
+      "1": 0.33586050037907506,
+      "2": 0.06896551724137931
+    },
+    "soporte_por_clase": {
+      "0": 1488,
+      "1": 1319,
+      "2": 1276
+    }
+  },
+  "randomforest_sexo": {
+    "n_test": 4083,
+    "distribucion_label_real": {
+      "0": 2483,
+      "1": 1600
+    },
+    "distribucion_predicciones": {
+      "0": 3715,
+      "1": 368
+    },
+    "clase_mayoritaria": 0,
+    "baseline_accuracy_mayoria": 0.6081312760225325,
+    "modelo_accuracy": 0.6267450404114622,
+    "matriz_confusion_orden_clases": [
+      0,
+      1
+    ],
+    "matriz_confusion": [
+      [
+        2337,
+        146
+      ],
+      [
+        1378,
+        222
+      ]
+    ],
+    "recall_por_clase": {
+      "0": 0.941200161095449,
+      "1": 0.13875
+    },
+    "soporte_por_clase": {
+      "0": 2483,
+      "1": 1600
+    }
+  },
+  "knn_sexo": {
+    "n_test": 60,
+    "distribucion_label_real": {
+      "0": 32,
+      "1": 28
+    },
+    "distribucion_predicciones": {
+      "0": 42,
+      "1": 18
+    },
+    "clase_mayoritaria": 0,
+    "baseline_accuracy_mayoria": 0.5333333333333333,
+    "modelo_accuracy": 0.6,
+    "matriz_confusion_orden_clases": [
+      0,
+      1
+    ],
+    "matriz_confusion": [
+      [
+        25,
+        7
+      ],
+      [
+        17,
+        11
+      ]
+    ],
+    "recall_por_clase": {
+      "0": 0.78125,
+      "1": 0.39285714285714285
+    },
+    "soporte_por_clase": {
+      "0": 32,
+      "1": 28
+    }
+  }
+}
