@@ -42,6 +42,202 @@ Esta guía está anclada en fuentes oficiales y papers clásicos (al final hay b
 
 ---
 
+## ★ PRIORIDAD MÁXIMA — Parte 1 según el examen del ciclo anterior (2026-1)
+
+> **Fuente:** `Examen Final 2026-1-p1 (1).pdf` — CC531A Análisis en Macrodatos, Parte 1 Teoría.  
+> En ese ciclo pidieron **6 preguntas** del tipo *«graficar y describir… según lo visto en clase»*.  
+> Aunque tu ciclo sea 2026-2, este patrón es el mejor ensayo: **diagrama + 4–6 frases + ejemplo**.  
+> Practica cada una en hoja en blanco en ≤8 minutos.
+
+### Las 6 preguntas exactas del 2026-1
+
+| # | Pregunta (enunciado original, resumido) | Qué debes entregar en la hoja |
+|---|---|---|
+| 1 | Graficar y describir los componentes de la **interfaz de programación de Spark SQL** | Diagrama de capas + rol de cada pieza |
+| 2 | Graficar y describir el **stack de ML Michelangelo de Uber** | Capas datos → cómputo → modelos → ciclo de vida |
+| 3 | Graficar y describir las **limitaciones de MapReduce Hadoop** y **cómo las soluciona Spark** | Tabla/dibujo lado a lado |
+| 4 | Graficar y describir la **integración de Spark con datos de transmisión** (streaming) | Fuentes → motor → sinks |
+| 5 | Mencionar y describir los **puntos clave de la interfaz de programación de Spark** | RDD/DF/Dataset, lazy, driver/executors… |
+| 6 | Describir y graficar **cómo trabaja Spark para procesar Streaming** | Micro-lotes / Structured Streaming + checkpoint |
+
+---
+
+### Pregunta 1 — Interfaz de programación de Spark SQL
+
+![Spark SQL API](figs/fig_spark_sql_api.jpg)
+
+**Dibujo (de abajo hacia arriba):**
+
+```text
+┌─────────────────────────────────────────┐
+│  spark.sql("SELECT …")  ·  DataFrame API │  ← tú programas aquí
+├─────────────────────────────────────────┤
+│  Catalog / Hive Metastore                 │  ← nombres de BD/tablas
+├─────────────────────────────────────────┤
+│  Catalyst Optimizer                       │  ← plan lógico → físico
+├─────────────────────────────────────────┤
+│  Tungsten (ejecución / memoria)           │  ← corre el plan
+├─────────────────────────────────────────┤
+│  Data Sources: Parquet · JDBC · Hive · CSV│  ← lee/escribe
+└─────────────────────────────────────────┘
+         SparkSession (punto de entrada)
+```
+
+**Qué decir (memorizar):**
+
+1. **SparkSession:** puerta de entrada unificada (`spark` en el shell).  
+2. **Dos APIs equivalentes:** SQL textual (`spark.sql`) y API tipada/DataFrame (`df.select`, `groupBy`).  
+3. **Catalog / Metastore:** sabe qué tablas existen y dónde están (HDFS/Parquet).  
+4. **Catalyst:** optimiza el plan (pushdown de filtros, proyección, joins).  
+5. **Data Sources:** Parquet (columnar), JDBC, Hive, CSV, etc.  
+6. **Tungsten:** ejecución eficiente en memoria/código generado.
+
+**Ejemplo mínimo:** `spark.read.parquet(...).createOrReplaceTempView("t"); spark.sql("SELECT COUNT(*) FROM t")`.
+
+**Autoevaluación:** dibuja las 5 capas sin mirar; nombra Catalyst en una frase.
+
+---
+
+### Pregunta 2 — Stack Michelangelo (Uber)
+
+![Michelangelo](figs/fig_michelangelo.jpg)
+
+**Idea en una frase:** plataforma interna de Uber para **poner ML en producción de punta a punta** (no solo entrenar un modelo en un notebook).
+
+**Dibujo por capas (versión clásica de clase / blog 2017):**
+
+```text
+┌──────────────────────────────────────────────────┐
+│  Ciclo de vida: gestionar → entrenar → evaluar →  │
+│  desplegar → predecir → monitorear                │
+├──────────────────────────────────────────────────┤
+│  Modelos / libs: MLLib · XGBoost · TensorFlow     │
+├──────────────────────────────────────────────────┤
+│  Cómputo: Spark (batch/features) · Samza (stream) │
+├──────────────────────────────────────────────────┤
+│  Datos: HDFS · Kafka · Cassandra (+ data lake)    │
+└──────────────────────────────────────────────────┘
+     Serving online (baja latencia)  |  jobs offline (entrenamiento)
+```
+
+**Puntos que suelen pedir:**
+
+- Une **infra de datos** (HDFS, Kafka) con **entrenamiento** (Spark/MLLib/XGBoost/TF) y **serving**.  
+- Separa (o coordina) mundo **offline** (features históricas, train) y **online** (predicción en tiempo casi real).  
+- Objetivo: estandarizar el ciclo ML a escala Uber (muchos modelos, muchos equipos).  
+- En evoluciones posteriores aparecen feature store (Palette), registry, control plane, etc.; si en clase vieron solo el diagrama clásico, quédate con las capas de arriba.
+
+**Autoevaluación:** nombra 3 sistemas open source del stack y el flujo manage→monitor.
+
+---
+
+### Pregunta 3 — Limitaciones de MapReduce y cómo las resuelve Spark
+
+![MapReduce vs Spark](figs/fig_mr_vs_spark.jpg)
+
+| Limitación MapReduce (Hadoop) | Cómo lo ataca Spark |
+|---|---|
+| Escribe a **disco** entre Map y Reduce (y entre jobs) | DAG en **memoria**; reusa datos con `cache`/`persist` |
+| Malo para algoritmos **iterativos** (ML: muchas pasadas) | Misma data en RAM entre iteraciones |
+| Latencia alta; no sirve para **interactivo** | Shell / notebooks; respuestas en segundos |
+| Un job = un patrón rígido Map→Reduce | API rica: SQL, ML, Graph, Streaming en un motor |
+| Encadenar jobs es pesado (I/O + arranque) | Un solo contexto; stages en un DAG |
+
+**Dibujo oral de 20 s:**  
+«MapReduce materializa en disco cada etapa. Spark arma un DAG lazy, ejecuta en memoria cuando puede, y con linaje puede recomputar particiones si un nodo falla.»
+
+**Autoevaluación:** da 3 limitaciones + 3 soluciones sin tabla.
+
+---
+
+### Pregunta 4 — Integración de Spark con datos de transmisión
+
+![Spark Streaming](figs/fig_spark_streaming.jpg)
+
+**Dibujo:**
+
+```text
+Fuentes de streaming          Motor Spark              Destinos (sinks)
+─────────────────        ───────────────────        ──────────────────
+Kafka / sockets /        Structured Streaming   →   consola, Kafka,
+archivos que llegan      (o DStream clásico)        HDFS/Parquet, JDBC
+en una carpeta           micro-lotes o continuo
+```
+
+**Qué describir:**
+
+1. Spark no sustituye a Kafka: **Kafka (u otra fuente) aporta el flujo**; Spark **procesa**.  
+2. Modelo típico de clase: **micro-batches** — trozos pequeños de datos tratados casi como batch.  
+3. **Structured Streaming:** API de DataFrame/SQL sobre un stream; “tabla infinita”.  
+4. Integración con el resto del stack: mismo `SparkSession`, puedes mezclar batch histórico + stream.  
+5. **Checkpointing** a HDFS para recuperación ante fallos.
+
+**Autoevaluación:** dibuja fuente → motor → sink y nombra Kafka + checkpoint.
+
+---
+
+### Pregunta 5 — Puntos clave de la interfaz de programación de Spark
+
+Lista para escribir tal cual en la hoja:
+
+1. **Abstracciones:** RDD (bajo nivel), DataFrame / Dataset (con esquema; preferidas hoy).  
+2. **Transformaciones vs acciones:** transformaciones son **lazy**; acciones (`count`, `collect`, `write`, `show`) **disparan** el cómputo.  
+3. **SparkSession / SparkContext:** punto de entrada; el **Driver** orquesta; **Executors** ejecutan tasks.  
+4. **Particiones:** paralelismo = trabajar por trozos en varios nodos.  
+5. **Shuffle:** redistribución por clave (caro); aparece en `reduceByKey`, `join`, `groupBy`.  
+6. **Persistencia:** `cache`/`persist` si reutilizas el mismo dataset.  
+7. **APIs unificadas:** Core + SQL + MLlib + Streaming sobre el mismo motor.  
+8. **Tolerancia a fallos por linaje:** no hace falta replicar todo en RAM; se recomputa desde el plan.
+
+**Frase de cierre:** «Programas transformaciones; Spark arma un DAG; una acción lo ejecuta en el clúster.»
+
+---
+
+### Pregunta 6 — Cómo trabaja Spark para procesar Streaming
+
+**Descripción (versión examen):**
+
+1. Llegan datos continuos (Kafka, socket, archivos nuevos).  
+2. El motor los corta en **micro-lotes** (intervalos de tiempo) *o* los trata como query continua (Structured Streaming).  
+3. Sobre cada lote aplica las mismas transformaciones que en batch (`map`, `reduceByKey`, SQL, ventanas).  
+4. **Ventanas (window):** agrega por intervalos (p.ej. suma cada 10 s).  
+5. Escribe resultados a un **sink**.  
+6. Guarda **checkpoint** / offsets para no reprocesar de más tras un fallo.  
+7. El Driver coordina; los Executors procesan las particiones de cada micro-lote.
+
+**Mini-diagrama:**
+
+```text
+t0        t1        t2        t3
+| lote 1 | lote 2 | lote 3 | …
+    \________/ 
+   transform + window
+         ↓
+       sink + checkpoint
+```
+
+**Autoevaluación:** explica micro-lote vs “tabla infinita” en 3 frases.
+
+---
+
+### Ensayo tipo laboratorio (45–50 min)
+
+1. Cierra el PDF.  
+2. En hoja: responde las **6** solo con dibujo + bullets (8 min c/u como máximo).  
+3. Abre de nuevo y corrige con esta sección.  
+4. Repite al día siguiente solo las que fallaste.
+
+**Checklist pre-Parte 1**
+
+- [ ] Spark SQL: 5 capas dibujadas  
+- [ ] Michelangelo: 4 capas + ciclo manage→monitor  
+- [ ] MR vs Spark: 4 contrastes  
+- [ ] Streaming: fuente–motor–sink + checkpoint  
+- [ ] Interfaz Spark: lazy, driver/executor, shuffle  
+- [ ] Streaming interno: micro-lotes + ventanas  
+
+---
+
 ## 1. Big Data: por qué existe este curso
 
 ### Idea

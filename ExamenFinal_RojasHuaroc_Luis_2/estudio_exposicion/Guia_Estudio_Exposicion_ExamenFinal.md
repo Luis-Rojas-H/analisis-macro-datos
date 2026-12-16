@@ -22,9 +22,27 @@
 
 ---
 
+## ★ Parte 1 — Ensayo con el examen del ciclo anterior (2026-1)
+
+> Fuente: `Examen Final 2026-1-p1 (1).pdf`. Desarrollo completo + figuras en  
+> `estudio_final/Guia_Estudio_Examen_Final_CC531.md` (sección **PRIORIDAD MÁXIMA**) y en el PDF tablet.
+
+En 2026-1 la Parte 1 pidió **graficar y describir** estas seis:
+
+1. **Interfaz Spark SQL** — SparkSession, DataFrame/`spark.sql`, Catalog/Metastore, Catalyst, Data Sources, Tungsten.  
+2. **Michelangelo (Uber)** — HDFS/Kafka/Cassandra → Spark/Samza → MLLib/XGBoost/TF → manage→train→evaluate→deploy→predict→monitor.  
+3. **Limitaciones MapReduce → solución Spark** — disco/iterativo/latencia vs DAG en memoria + cache + APIs unificadas.  
+4. **Spark + transmisión** — Kafka/fuentes → Structured Streaming / micro-lotes → sinks + checkpoint.  
+5. **Interfaz de programación Spark** — RDD/DF, lazy vs acción, Driver/Executors, particiones, shuffle, linaje.  
+6. **Cómo procesa Streaming** — micro-lotes, ventanas, sink, checkpoint, mismos operators que batch.
+
+**Ensayo:** 6 hojas en blanco, ≤8 min cada una, solo dibujo + bullets. Luego corrige con la guía de `estudio_final`.
+
+---
+
 ## 1. Mapa del examen (qué debes demostrar)
 
-El examen une **teoría** y **proyecto**. Tu proyecto cubre la Parte 2; la teoría se estudia también en `estudio_final/Guia_Estudio_Examen_Final_CC531.md`.
+El examen une **teoría** y **proyecto**. Tu proyecto cubre la Parte 2; la teoría reforzada con el examen 2026-1 está en `estudio_final/Guia_Estudio_Examen_Final_CC531.md`.
 
 | Pieza | Qué es en una frase | Evidencia que muestras |
 |---|---|---|
